@@ -1,0 +1,24 @@
+{
+  "title": "De week in commentaren",
+  "subtitle": "Wat de kranten zelf vonden",
+  "description": "Elke zondag in ongeveer tien minuten: wat de hoofdredactionele commentaren van NRC, de Volkskrant, Trouw en De Telegraaf de afgelopen week betoogden, per thema naast elkaar gezet. Een gesprek tussen twee presentatoren, in eigen woorden, met bronnen in de shownotes.",
+  "author": "De week in commentaren",
+  "language": "nl",
+  "category": "News",
+  "subcategory": "Politics",
+  "explicit": false,
+  "site_url": "https://wim1201.github.io/week-in-commentaren/",
+  "model": "eleven_v4",
+  "voices": {
+    "A": { "name": "Linda BB", "id": "XCOm4Hr4NoqIsKeVFU2y", "role": "presentatrice" },
+    "B": { "name": "Alexander - Warm, Natural Dutch Narrator", "id": "g5MYumTmZlFU9tYSmTp9", "role": "presentator" }
+  },
+  "photo": {
+    "title": "Binnenhof, Den Haag 2019",
+    "author": "Frans Berkelaar",
+    "license": "CC BY 2.0",
+    "license_url": "https://creativecommons.org/licenses/by/2.0/",
+    "source_url": "https://commons.wikimedia.org/wiki/File:Binnenhof,_Den_Haag_2019.jpg",
+    "changes": "uitgesneden, donkerder gemaakt en voorzien van titel"
+  }
+}

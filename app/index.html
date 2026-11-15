@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>De week in commentaren</title>
+  <meta name="description" content="Elke zondag: wat de hoofdredactionele commentaren van NRC, de Volkskrant, Trouw en De Telegraaf de afgelopen week betoogden.">
+  <meta name="theme-color" content="#14161c">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Commentaren">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="alternate" type="application/rss+xml" title="De week in commentaren" href="feed.xml">
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main class="app" id="app" data-state="loading">
+    <header class="hero">
+      <img class="hero-img" src="img/hero.jpg" alt="Het Binnenhof en het Mauritshuis aan de Hofvijver in Den Haag, bij schemering" width="2000" height="1278">
+      <div class="hero-shade" aria-hidden="true"></div>
+      <div class="hero-text">
+        <p class="kicker" id="dateline">Elke zondag</p>
+        <h1 class="title">De week in commentaren</h1>
+        <p class="period" id="period">Wat de kranten zelf vonden</p>
+      </div>
+    </header>
+
+    <section class="player" aria-label="Speler">
+      <h2 class="ep-title" id="epTitle">De aflevering wordt geladen</h2>
+      <p class="ep-summary" id="epSummary"></p>
+
+      <div class="track" id="track">
+        <div class="track-fill" id="fill"></div>
+        <div class="track-ticks" id="ticks" aria-hidden="true"></div>
+        <input class="scrub" id="scrub" type="range" min="0" max="1000" value="0" step="1"
+               aria-label="Positie in de aflevering">
+      </div>
+      <div class="times"><span id="now">0:00</span><span id="total">0:00</span></div>
+
+      <div class="controls">
+        <button type="button" class="ctl" id="back" aria-label="15 seconden terug">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2L7 6l5 4V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/></svg><span>15</span>
+        </button>
+        <button type="button" class="play" id="play" aria-label="Afspelen" disabled>
+          <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>
+          <svg class="i-pause" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4.5v16H6zM13.5 4H18v16h-4.5z"/></svg>
+        </button>
+        <button type="button" class="ctl" id="fwd" aria-label="15 seconden vooruit">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5V2l5 4-5 4V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/></svg><span>15</span>
+        </button>
+        <button type="button" class="ctl rate" id="rate" aria-label="Afspeelsnelheid">1×</button>
+      </div>
+    </section>
+
+    <section class="block" aria-labelledby="h-themes">
+      <h2 class="block-title" id="h-themes">Thema's</h2>
+      <ol class="chapters" id="chapters"></ol>
+    </section>
+
+    <section class="block" aria-labelledby="h-notes">
+      <h2 class="block-title" id="h-notes">Shownotes en bronnen</h2>
+      <div class="notes" id="notes"><p>Nog geen shownotes.</p></div>
+    </section>
+
+    <section class="block" aria-labelledby="h-archive">
+      <h2 class="block-title" id="h-archive">Eerdere afleveringen</h2>
+      <ul class="archive" id="archive"></ul>
+    </section>
+
+    <footer class="foot">
+      <p id="footnote">Elke zondagochtend een nieuwe aflevering. <a href="feed.xml">Podcastfeed</a> voor je podcast-app.</p>
+      <p class="credit">Foto: <a href="https://commons.wikimedia.org/wiki/File:Binnenhof,_Den_Haag_2019.jpg">Binnenhof, Den Haag 2019</a>
+        door Frans Berkelaar, <a href="https://creativecommons.org/licenses/by/2.0/">CC BY 2.0</a>, via Wikimedia Commons; uitgesneden en donkerder gemaakt.
+        Stemmen gemaakt met ElevenLabs.</p>
+    </footer>
+  </main>
+
+  <audio id="audio" preload="metadata"></audio>
+  <script src="app.js"></script>
+</body>
+</html>

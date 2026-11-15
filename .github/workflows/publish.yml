@@ -1,0 +1,130 @@
+# Spreekt nieuwe afleveringen in met ElevenLabs (twee stemmen), plakt ze aan elkaar met
+# ffmpeg en publiceert app, mp3, shownotes en podcastfeed via GitHub Pages.
+# De audio staat op de aparte branch "audio" (telkens overschreven, laatste 26 afleveringen),
+# zodat de gewone geschiedenis niet elke week megabytes groeit.
+name: Publiceer De week in commentaren
+
+on:
+  push:
+    branches: [main]
+    paths: ["episodes/**", "shownotes/**", "app/**", "scripts/build_episodes.py",
+            "scripts/requirements.txt", "podcast.json", ".github/workflows/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: week-in-commentaren-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Haal audio-opslag op
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if git ls-remote --exit-code --heads origin audio >/dev/null; then
+            git clone --depth 1 --branch audio \
+              "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" store
+          else
+            mkdir -p store/audio
+          fi
+
+      # ffmpeg: drie routes, zodat één haperende downloadsite de aflevering niet blokkeert
+      - name: Installeer ffmpeg
+        id: ffmpeg1
+        continue-on-error: true
+        uses: AnimMouse/setup-ffmpeg@v1
+      - name: Installeer ffmpeg (reserve 1)
+        id: ffmpeg2
+        if: steps.ffmpeg1.outcome == 'failure'
+        continue-on-error: true
+        uses: FedericoCarboni/setup-ffmpeg@v3
+      - name: Installeer ffmpeg (reserve 2)
+        if: steps.ffmpeg1.outcome == 'failure' && steps.ffmpeg2.outcome == 'failure'
+        timeout-minutes: 12
+        run: |
+          sudo apt-get install -y -qq --no-install-recommends ffmpeg \
+            || (sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg)
+      - name: Controleer ffmpeg
+        run: ffmpeg -version | head -1 && ffprobe -version | head -1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: scripts/requirements.txt
+      - name: Installeer Python-pakketten
+        run: pip install -q -r scripts/requirements.txt
+
+      - name: Maak audio met ElevenLabs
+        env:
+          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
+          ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_v4' }}
+          TZ: Europe/Amsterdam
+        run: python scripts/build_episodes.py --store store
+
+      - name: Controleer duur nieuwe aflevering(en)
+        run: |
+          for id in $(cat store/new_episodes.txt); do
+            d=$(ffprobe -v error -show_entries format=duration -of default=nw=1:nk=1 "store/audio/$id.mp3")
+            echo "$id: $d seconden"
+            awk -v d="$d" 'BEGIN { if (d < 420 || d > 840) { print "::warning::Duur " d " s valt buiten 7-14 minuten"; } }'
+          done
+
+      - name: Bewaar audio-opslag
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp store/new_episodes.txt new_episodes.txt
+          cd store
+          rm -rf .git new_episodes.txt
+          git init -q -b audio
+          git config user.name "week-in-commentaren-bot"
+          git config user.email "week-in-commentaren-bot@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Audio bijgewerkt $(date +%d-%m-%Y)"
+          git push -q --force \
+            "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" audio
+
+      - name: Stel site samen
+        run: |
+          mkdir -p _site
+          cp -r app/. _site/
+          cp -r store/audio _site/audio
+          cp store/feed.json store/feed.xml _site/
+          mkdir -p _site/shownotes && cp shownotes/*.md _site/shownotes/ 2>/dev/null || true
+          touch _site/.nojekyll
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deploy
+        uses: actions/deploy-pages@v4
+
+      # Melding naar je telefoon via ntfy.sh (gratis app). Alleen als het secret
+      # NTFY_TOPIC bestaat en er echt een nieuwe aflevering is ingesproken.
+      - name: Stuur melding
+        if: success()
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          SITE: ${{ steps.deploy.outputs.page_url }}
+        run: |
+          [ -n "$NTFY_TOPIC" ] || { echo "Geen NTFY_TOPIC ingesteld, geen melding."; exit 0; }
+          [ -s new_episodes.txt ] || { echo "Geen nieuwe aflevering, geen melding."; exit 0; }
+          title=$(python3 -c "import json;print(json.load(open('store/feed.json'))['episodes'][0]['title'])" 2>/dev/null || echo "Nieuwe aflevering")
+          curl -s -H "Title: De week in commentaren staat klaar" -H "Tags: newspaper" \
+            -H "Click: ${SITE}" -d "$title" "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null
+          echo "Melding verstuurd."

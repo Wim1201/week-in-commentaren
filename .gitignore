@@ -1,0 +1,7 @@
+store/
+_site/
+__pycache__/
+.env
+logs/
+.ntfy_topic
+assets/binnenhof-original.jpg
