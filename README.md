@@ -69,7 +69,19 @@ Alle tekst wordt als UTF-8 gelezen en geschreven (`PYTHONUTF8` in `publish.yml`,
 
 ### Getest op 01-12-2026
 
-TESTRESULTATEN
+- Proef op de pc: `build_episodes.py --store store --voices voices` spreekt beide afleveringen in met Piper;
+  `feed.json` en `feed.xml` kloppen.
+- `publish.yml` na de eerste push (run 46644609765): geslaagd in 2 minuten. Stem gedownload en in de cache gezet,
+  29-11 (10:27, negen hoofdstukken) en 15-11 (10:50, zeven hoofdstukken) ingesproken met `nl_BE-nathalie-medium`,
+  melding via ntfy verstuurd.
+- De app toont "Aflevering van zondag 29 november 2026" met de Binnenhof-foto, audio, hoofdstukken met tijden en
+  de shownotes met links; 15 november staat onder "Eerdere afleveringen" en speelt af. Oekraïne en Israël
+  staan er goed in. Manifest (naam "Commentaren", standalone), `apple-touch-icon` (180×180) en de iconen van
+  192 en 512 pixels laden.
+- Het pushdeel van `weekelijks.bat` in een wegwerpmap: op `main` worden alleen de aflevering en de shownotes
+  gecommit en gepusht; een tweede keer "niets te pushen"; op een andere branch "NIET OP MAIN" en geen push.
+- Nog niet in het echt gezien: de eerste zondagse run met push door de Taakplanner (6 december 2026, 06:30) en
+  "Zet op beginscherm" op de iPhone zelf.
 
 ## Scriptformaat
 
