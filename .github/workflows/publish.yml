@@ -1,5 +1,8 @@
-# Spreekt nieuwe afleveringen in met ElevenLabs (twee stemmen), plakt ze aan elkaar met
-# ffmpeg en publiceert app, mp3, shownotes en podcastfeed via GitHub Pages.
+# Spreekt nieuwe afleveringen in, plakt ze aan elkaar met ffmpeg en publiceert app, mp3,
+# shownotes en podcastfeed via GitHub Pages.
+# Welke stem: "engine" in podcast.json.
+#   "piper"       gratis computerstem, draait hier in de Action; geen secrets nodig.
+#   "elevenlabs"  ElevenLabs; vereist het secret ELEVENLABS_API_KEY.
 # De audio staat op de aparte branch "audio" (telkens overschreven, laatste 26 afleveringen),
 # zodat de gewone geschiedenis niet elke week megabytes groeit.
 name: Publiceer De week in commentaren
@@ -8,7 +11,8 @@ on:
   push:
     branches: [main]
     paths: ["episodes/**", "shownotes/**", "app/**", "scripts/build_episodes.py",
-            "scripts/requirements.txt", "podcast.json", ".github/workflows/**"]
+            "scripts/maak_audio_lokaal.py", "scripts/requirements.txt", "podcast.json",
+            ".github/workflows/**"]
   workflow_dispatch:
 
 permissions:
@@ -19,6 +23,9 @@ permissions:
 concurrency:
   group: week-in-commentaren-publish
   cancel-in-progress: false
+
+env:
+  PYTHONUTF8: "1"   # alle tekst als UTF-8 (é, ë, ï in titels en shownotes)
 
 jobs:
   build:
@@ -68,12 +75,39 @@ jobs:
       - name: Installeer Python-pakketten
         run: pip install -q -r scripts/requirements.txt
 
-      - name: Maak audio met ElevenLabs
+      # De stemkeuze staat in podcast.json: "engine" en, voor Piper, "piper" > "voice".
+      - name: Lees stemkeuze uit podcast.json
+        id: stem
+        run: |
+          python scripts/build_episodes.py --show-engine > "$RUNNER_TEMP/stemkeuze.txt"
+          cat "$RUNNER_TEMP/stemkeuze.txt"
+          cat "$RUNNER_TEMP/stemkeuze.txt" >> "$GITHUB_OUTPUT"
+
+      # De Piper-stem (ongeveer 60 MB) wordt één keer van Hugging Face gehaald en daarna in de
+      # Actions-cache bewaard, zodat de zondagse run niet van die site afhangt.
+      - name: Piper-stem uit cache
+        if: steps.stem.outputs.engine == 'piper'
+        uses: actions/cache@v4
+        with:
+          path: voices
+          key: piper-voice-${{ steps.stem.outputs.voice }}
+
+      # Stond de stem niet in de cache, dan nu downloaden: een probleem met de stem blijkt dan
+      # op de dag dat hij gewijzigd wordt en niet pas bij de volgende aflevering.
+      - name: Piper-stem klaarzetten
+        if: steps.stem.outputs.engine == 'piper'
         env:
-          ELEVENLABS_API_KEY: ${{ secrets.ELEVENLABS_API_KEY }}
-          ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL || 'eleven_v4' }}
+          PIPER_VOICE: ${{ steps.stem.outputs.voice }}
+        run: |
+          python -c "import os, sys; sys.path.insert(0, 'scripts'); from maak_audio_lokaal import stem_bestand; print(stem_bestand(os.environ['PIPER_VOICE'], 'voices'))"
+
+      # Bij "piper" krijgt deze stap geen sleutel mee; alleen bij "elevenlabs" het secret.
+      - name: Maak audio (${{ steps.stem.outputs.engine }})
+        env:
+          ELEVENLABS_API_KEY: ${{ steps.stem.outputs.engine == 'elevenlabs' && secrets.ELEVENLABS_API_KEY || '' }}
+          ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL }}
           TZ: Europe/Amsterdam
-        run: python scripts/build_episodes.py --store store
+        run: python scripts/build_episodes.py --store store --voices voices
 
       - name: Controleer duur nieuwe aflevering(en)
         run: |
@@ -114,8 +148,9 @@ jobs:
       - id: deploy
         uses: actions/deploy-pages@v4
 
-      # Melding naar je telefoon via ntfy.sh (gratis app). Alleen als het secret
-      # NTFY_TOPIC bestaat en er echt een nieuwe aflevering is ingesproken.
+      # Melding naar je telefoon via ntfy.sh zodra de aflevering in de app staat. Alleen als het
+      # secret NTFY_TOPIC bestaat en er echt een nieuwe aflevering is ingesproken. Tik op de
+      # melding om de app te openen.
       - name: Stuur melding
         if: success()
         env:
@@ -124,7 +159,7 @@ jobs:
         run: |
           [ -n "$NTFY_TOPIC" ] || { echo "Geen NTFY_TOPIC ingesteld, geen melding."; exit 0; }
           [ -s new_episodes.txt ] || { echo "Geen nieuwe aflevering, geen melding."; exit 0; }
-          title=$(python3 -c "import json;print(json.load(open('store/feed.json'))['episodes'][0]['title'])" 2>/dev/null || echo "Nieuwe aflevering")
-          curl -s -H "Title: De week in commentaren staat klaar" -H "Tags: newspaper" \
-            -H "Click: ${SITE}" -d "$title" "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null
-          echo "Melding verstuurd."
+          title=$(python3 -c "import json;print(json.load(open('store/feed.json', encoding='utf-8'))['episodes'][0]['title'])" 2>/dev/null || echo "Nieuwe aflevering")
+          curl -sS --fail --retry 3 -H "Title: De week in commentaren staat in de app" -H "Tags: headphones" \
+            -H "Click: ${SITE}" -d "$title" "https://ntfy.sh/${NTFY_TOPIC}" >/dev/null \
+            && echo "Melding verstuurd." || echo "::warning::De melding via ntfy is niet verstuurd"

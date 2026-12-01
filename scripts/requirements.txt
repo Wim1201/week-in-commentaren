@@ -1,2 +1,6 @@
-requests>=2.31
 numpy>=1.26
+piper-tts==1.8.0
+# alleen voor "engine": "elevenlabs" in podcast.json
+requests>=2.31
+# alleen voor maak_audio_lokaal.py op de pc (mp3 zonder ffmpeg)
+lameenc>=1.7

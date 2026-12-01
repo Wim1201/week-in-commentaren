@@ -1,17 +1,34 @@
 {
   "title": "De week in commentaren",
   "subtitle": "Wat de kranten zelf vonden",
-  "description": "Elke zondag in ongeveer tien minuten: wat de hoofdredactionele commentaren van NRC, de Volkskrant, Trouw en De Telegraaf de afgelopen week betoogden, per thema naast elkaar gezet. Een gesprek tussen twee presentatoren, in eigen woorden, met bronnen in de shownotes.",
+  "description": "Elke zondag in ongeveer tien minuten: wat de hoofdredactionele commentaren van NRC, de Volkskrant, Trouw en De Telegraaf de afgelopen week betoogden, per thema naast elkaar gezet. Voorgelezen door één verteller, in eigen woorden, met bronnen in de shownotes.",
   "author": "De week in commentaren",
   "language": "nl",
   "category": "News",
   "subcategory": "Politics",
   "explicit": false,
   "site_url": "https://wim1201.github.io/week-in-commentaren/",
-  "model": "eleven_v4",
-  "voices": {
-    "A": { "name": "Linda BB", "id": "XCOm4Hr4NoqIsKeVFU2y", "role": "presentatrice" },
-    "B": { "name": "Alexander - Warm, Natural Dutch Narrator", "id": "g5MYumTmZlFU9tYSmTp9", "role": "presentator" }
+  "engine": "piper",
+  "piper": {
+    "voice": "nl_BE-nathalie-medium",
+    "tempo": 1.08,
+    "paragraph_pause": 0.35,
+    "chapter_pause": 1.0
+  },
+  "elevenlabs": {
+    "model": "eleven_v4",
+    "voices": {
+      "A": {
+        "name": "Linda BB",
+        "id": "XCOm4Hr4NoqIsKeVFU2y",
+        "role": "presentatrice"
+      },
+      "B": {
+        "name": "Alexander - Warm, Natural Dutch Narrator",
+        "id": "g5MYumTmZlFU9tYSmTp9",
+        "role": "presentator"
+      }
+    }
   },
   "photo": {
     "title": "Binnenhof, Den Haag 2019",

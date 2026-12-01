@@ -1,4 +1,6 @@
 store/
+voices/
+audio/
 _site/
 __pycache__/
 .env

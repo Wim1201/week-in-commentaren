@@ -43,7 +43,7 @@ Werkwijze per krant:
 
 ### 2. Script schrijven: `episodes/<ID>.md`
 
-Formaat (precies zo; `A:` is de presentatrice, `B:` de presentator):
+Formaat (precies zo; één verteller, Nathalie, in gewone alinea's zonder sprekerlabels):
 
 ```
 ---
@@ -56,21 +56,22 @@ summary: <één of twee zinnen>
 
 ## Opening
 
-A: ...
+<alinea>
 
-B: ...
+<alinea>
 
 ## <Thema>
 
-A: ...
+<alinea>
 
 ## Samenvatting
 
-B: ...
+<alinea>
 ```
 
 Inhoud en stijl:
-- Een rustig, toegankelijk gesprek tussen een vrouw (A) en een man (B). Ongeveer tien minuten:
+- Een rustig, toegankelijk overzicht, voorgelezen door één verteller (een vrouw, Nathalie), als een
+  zakelijk radiobulletin in de ik-loze vorm: geen "we", geen gesprek, geen wedervragen. Ongeveer tien minuten:
   1.400 tot 1.600 woorden gesproken tekst. Bij te weinig betrouwbare informatie: korter, geen opvulling.
 - Begin met de behandelde periode ("... van zondag ... tot en met zaterdag ..."). Noem in de opening
   welke kranten er zijn en welke ontbreken. Eindig met "## Samenvatting": kort, per thema.
@@ -97,4 +98,5 @@ commentaar dat titel en datum in de shownotes kloppen met de artikelpagina.
 ### 5. Afronden
 
 Schrijf in `logs/laatste_run.txt`: de datum, "MAKEN", per krant het aantal gevonden commentaren,
-de ontbrekende bronnen en het woordenaantal. Commit en push niet zelf: dat doet het .bat-bestand.
+de ontbrekende bronnen en het woordenaantal. Voer zelf geen git uit (geen commit, geen push): het .bat-bestand commit en pusht de aflevering en de
+shownotes daarna naar GitHub, en GitHub maakt de audio en zet de aflevering in de app.

@@ -4,18 +4,25 @@ Bouwt De week in commentaren: script -> mp3 -> podcastfeed.
 
 Voor elk script in episodes/*.md:
   1. leest de kop (front matter) en de hoofdstukken ('## ' = thema),
-  2. zet elke beurt 'A:' / 'B:' om in spraak met ElevenLabs (model eleven_v4),
-     met twee stemmen uit podcast.json (A = presentatrice, B = presentator),
-  3. plakt alles met ffmpeg aan elkaar (korte pauzes tussen beurten en thema's),
+  2. zet de tekst om in spraak. Welke stem: "engine" in podcast.json.
+       "piper"       gratis computerstem, draait in de GitHub Action zelf; geen sleutel nodig.
+                     Stem, tempo en pauzes staan onder "piper" (één verteller). De Piper-code
+                     komt uit maak_audio_lokaal.py; de stem wordt de eerste keer gedownload
+                     naar --voices (de workflow bewaart die map in de cache).
+       "elevenlabs"  ElevenLabs met de stemmen onder "elevenlabs"; vereist ELEVENLABS_API_KEY.
+     Gewone alinea's (zonder 'A:'/'B:') zijn van de verteller (stem A),
+  3. plakt alles met ffmpeg aan elkaar (korte pauzes tussen alinea's en thema's),
   4. bewaart hoofdstuktijden en een golfvorm voor de app,
   5. schrijft feed.json (voor de app) en feed.xml (podcastfeed met shownotes).
 
 Een aflevering die al is ingesproken wordt overgeslagen (op basis van een hash van
-het script), dus opnieuw draaien kost geen extra ElevenLabs-tegoed.
+het script). Een andere stem geldt dus alleen voor nieuwe of gewijzigde afleveringen.
+Alle tekst wordt als UTF-8 gelezen en geschreven.
 
 Gebruik:
-  python scripts/build_episodes.py --store store
-  python scripts/build_episodes.py --store store --fake-tts      # zonder ElevenLabs
+  python scripts/build_episodes.py --store store --voices voices
+  python scripts/build_episodes.py --store store --fake-tts      # zonder stem: alleen een toon
+  python scripts/build_episodes.py --show-engine                 # drukt engine=... en voice=... af
 """
 from __future__ import annotations
 
@@ -36,8 +43,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API_BASE = "https://api.elevenlabs.io/v1"
 KEEP_EPISODES = int(os.environ.get("KEEP_EPISODES", "26"))   # half jaar
-TURN_PAUSE = 0.30       # seconden stilte tussen twee beurten (alleen bij losse beurten)
-CHAPTER_PAUSE = 0.9     # seconden stilte tussen thema's
+TURN_PAUSE = 0.30       # ElevenLabs: seconden stilte tussen twee beurten (alleen bij losse beurten)
+CHAPTER_PAUSE = 0.9     # ElevenLabs: seconden stilte tussen thema's (Piper: zie podcast.json)
+ENGINES = ("piper", "elevenlabs")
 DIALOGUE_CHUNK = 2400   # max. tekens per text-to-dialogue-verzoek
 SAMPLE_RATE = 44100
 PEAK_COUNT = 240
@@ -90,13 +98,16 @@ def parse_episode(path: Path) -> dict:
             current["turns"].append(turn)
         elif turn is not None:                     # doorlopende regel van dezelfde beurt
             turn["text"] += " " + line.strip()
+        else:                                      # gewone alinea: de verteller (stem A)
+            turn = {"speaker": "A", "text": line.strip()}
+            current["turns"].append(turn)
     for ch in chapters:
         for t in ch["turns"]:
             t["text"] = clean_for_speech(t["text"])
         ch["turns"] = [t for t in ch["turns"] if t["text"]]
     chapters = [c for c in chapters if c["turns"]]
     if not chapters:
-        raise ValueError(f"{path.name}: geen '## '-thema's met 'A:'/'B:'-beurten gevonden")
+        raise ValueError(f"{path.name}: geen '## '-thema's met tekst gevonden")
 
     date = meta.get("date") or path.stem[:10]
     dt.date.fromisoformat(date)
@@ -177,6 +188,52 @@ def load_shownotes(ep_id: str, shownotes_dir: Path) -> tuple[str, str]:
 
 
 # ------------------------------------------------------------------ TTS
+
+def engine_of(cfg: dict) -> str:
+    engine = str(cfg.get("engine", "piper")).strip().lower()
+    if engine not in ENGINES:
+        raise ValueError(f'podcast.json: "engine" is "{engine}", verwacht: {" of ".join(ENGINES)}')
+    return engine
+
+
+def piper_settings(cfg: dict) -> dict:
+    """Stem, tempo en pauzes uit podcast.json ("piper"), via maak_audio_lokaal.py."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from maak_audio_lokaal import piper_instellingen
+    return piper_instellingen(cfg)
+
+
+_piper_voices: dict = {}   # stemnaam -> geladen stem (één keer laden per run)
+
+
+def piper_voice(name: str, tempo: float, voices_dir: Path):
+    if name not in _piper_voices:
+        from maak_audio_lokaal import Stem
+        _piper_voices[name] = Stem(name, tempo=tempo, stemmen_map=voices_dir)
+        print(f"  Piper-stem: {name} ({_piper_voices[name].rate} Hz, tempo {tempo})")
+    return _piper_voices[name]
+
+
+def render_chapter_piper(ch: dict, idx: int, work: Path, settings: dict, voices_dir: Path) -> Path:
+    """Eén thema met Piper: alinea voor alinea, met een korte stilte ertussen."""
+    from maak_audio_lokaal import stilte
+    out = work / f"ch{idx:02d}.mp3"
+    parts, rate = [], None
+    for t in ch["turns"]:
+        voice = piper_voice(settings["stemmen"][t["speaker"]], settings["tempo"], voices_dir)
+        if rate not in (None, voice.rate):
+            raise RuntimeError("de Piper-stemmen hebben verschillende samplefrequenties")
+        rate = voice.rate
+        parts.append(voice.spreek(t["text"]))
+    pcm = stilte(settings["alinea_pauze"], rate).join(p for p in parts if p)
+    if not pcm:
+        raise RuntimeError("Piper gaf geen audio")
+    # Piper geeft ruwe 16-bit mono PCM; naar hetzelfde mp3-formaat als de pauzes.
+    subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "s16le", "-ar", str(rate), "-ac", "1",
+                    "-i", "-", "-ar", str(SAMPLE_RATE), "-b:a", "128k", str(out)],
+                   input=pcm, check=True)
+    return out
+
 
 def _post(url: str, payload: dict, out: Path) -> str:
     import requests
@@ -305,7 +362,8 @@ def waveform_peaks(path: Path, count: int = PEAK_COUNT) -> list[float]:
     return [round(float(v) ** 0.7, 3) for v in rms]
 
 
-def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool) -> tuple[dict, bool]:
+def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
+                   voices_dir: Path) -> tuple[dict, bool]:
     mp3, meta_path = audio_dir / f"{ep['id']}.mp3", audio_dir / f"{ep['id']}.json"
     if mp3.exists() and meta_path.exists():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
@@ -313,18 +371,28 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool) -> tuple[di
             print(f"= {ep['id']}: al ingesproken")
             return meta, False
 
-    voices = {k: v["id"] for k, v in cfg["voices"].items()}
-    model = os.environ.get("ELEVENLABS_MODEL") or cfg.get("model", "eleven_v4")
-    print(f"+ {ep['id']}: {len(ep['chapters'])} thema's, {ep['words']} woorden")
+    engine = "fake" if fake else engine_of(cfg)
+    chapter_pause, settings = CHAPTER_PAUSE, {}
+    eleven = cfg.get("elevenlabs") or cfg           # oude vorm: "voices" en "model" bovenaan
+    voices = {k: v["id"] for k, v in (eleven.get("voices") or {}).items()}
+    model = os.environ.get("ELEVENLABS_MODEL") or eleven.get("model", "eleven_v4")
+    if engine == "piper":
+        settings = piper_settings(cfg)
+        chapter_pause = settings["thema_pauze"]
+        model = "piper:" + settings["stemmen"]["A"]
+    print(f"+ {ep['id']}: {len(ep['chapters'])} thema's, {ep['words']} woorden ({engine})")
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
-        gap = silence(CHAPTER_PAUSE, work / "chapterpause.mp3")
+        gap = silence(chapter_pause, work / "chapterpause.mp3")
         gap_len = duration_of(gap)
         parts, starts, t = [], [], 0.0
         for i, ch in enumerate(ep["chapters"]):
             if i:
                 parts.append(gap); t += gap_len
-            p = render_chapter(ch, i, work, voices, model, fake)
+            if engine == "piper":
+                p = render_chapter_piper(ch, i, work, settings, voices_dir)
+            else:
+                p = render_chapter(ch, i, work, voices, model, fake)
             starts.append(round(t, 2)); parts.append(p)
             d = duration_of(p); t += d
             print(f"  - {ch['title']}: {d:.1f} s")
@@ -392,10 +460,27 @@ def main() -> int:
     ap.add_argument("--shownotes", default=str(ROOT / "shownotes"))
     ap.add_argument("--store", default="store", help="blijvende audio-opslag (branch 'audio')")
     ap.add_argument("--fake-tts", action="store_true")
+    ap.add_argument("--voices", default=str(ROOT / "voices"), help="map met Piper-stemmen")
+    ap.add_argument("--show-engine", action="store_true",
+                    help="druk alleen de stemkeuze af (engine=... en voice=...), voor de workflow")
     args = ap.parse_args()
 
+    # Namen met accenten mogen nooit stuklopen op een console die geen UTF-8 is (Windows).
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
     cfg = json.loads((ROOT / "podcast.json").read_text(encoding="utf-8"))
-    if not args.fake_tts and not os.environ.get("ELEVENLABS_API_KEY", "").strip():
+    try:
+        engine = engine_of(cfg)
+    except ValueError as exc:
+        annotate(str(exc))
+        return 1
+    if args.show_engine:
+        print(f"engine={engine}")
+        print(f"voice={piper_settings(cfg)['stemmen']['A'] if engine == 'piper' else ''}")
+        return 0
+    if not args.fake_tts and engine == "elevenlabs" and not os.environ.get("ELEVENLABS_API_KEY", "").strip():
         annotate("Secret ELEVENLABS_API_KEY ontbreekt (Settings > Secrets and variables > Actions)")
         return 1
 
@@ -408,7 +493,7 @@ def main() -> int:
     for path in paths:
         try:
             ep = parse_episode(path)
-            meta, fresh = render_episode(ep, audio_dir, cfg, args.fake_tts)
+            meta, fresh = render_episode(ep, audio_dir, cfg, args.fake_tts, Path(args.voices))
         except Exception as exc:   # oudere afleveringen blijven publiceerbaar
             annotate(f"{path.name}: {exc}")
             failed += 1

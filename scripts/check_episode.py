@@ -7,7 +7,7 @@ Controleert een aflevering vóór publicatie (los te draaien, ook door Claude in
 
 Controles
   - kop met title, date, period_start, period_end, summary
-  - alleen beurten 'A:' en 'B:' onder '## '-thema's; eerste thema 'Opening', laatste 'Samenvatting'
+  - gewone alinea's onder '## '-thema's (één verteller, geen 'A:'/'B:'); eerste thema 'Opening', laatste 'Samenvatting'
   - 1.300-1.700 woorden gesproken tekst (ongeveer tien minuten)
   - geen uitroeptekens, geen cijfers in de gesproken tekst (getallen en data in woorden)
   - shownotes bestaan, met per krant een kopje en een sectie 'Ontbrekende en indirecte bronnen'
@@ -23,7 +23,25 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from build_episodes import parse_episode, parse_front_matter  # noqa: E402
+from maak_audio_lokaal import lees_aflevering  # noqa: E402
+
+
+def parse_front_matter(raw: str) -> tuple[dict, str]:
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n(.*)$", raw, re.S)
+    if not m:
+        return {}, raw
+    meta = {}
+    for line in m.group(1).splitlines():
+        if ":" in line:
+            k, v = line.split(":", 1)
+            meta[k.strip()] = v.strip().strip('"')
+    return meta, m.group(2)
+
+
+def parse_episode(path: Path) -> dict:
+    ep = lees_aflevering(path)
+    return {"chapters": [{"title": t["titel"], "turns": [{"speaker": b["spreker"], "text": b["tekst"]}
+                                                       for b in t["beurten"]]} for t in ep["themas"]]}
 
 MIN_WORDS, MAX_WORDS = 1300, 1700
 
@@ -46,14 +64,11 @@ def check(ep_id: str, links: bool) -> list[str]:
 
     for n, line in enumerate(body.splitlines(), 1):
         s = line.strip()
-        if s and not s.startswith("## ") and not re.match(r"^[AB]:\s", s):
-            errors.append(f"regel {n}: geen sprekerlabel 'A:'/'B:' of '## '-kop: {s[:60]}")
+        if re.match(r"^[AB]:\s", s):
+            errors.append(f"regel {n}: sprekerlabel gevonden, maar er is nu één verteller: {s[:60]}")
     titles = [c["title"] for c in ep["chapters"]]
     if titles[0].lower() != "opening" or titles[-1].lower() != "samenvatting":
         errors.append("eerste thema moet 'Opening' en laatste 'Samenvatting' heten")
-    speakers = {t["speaker"] for c in ep["chapters"] for t in c["turns"]}
-    if speakers != {"A", "B"}:
-        errors.append("beide presentatoren (A en B) moeten aan het woord komen")
 
     spoken = " ".join(t["text"] for c in ep["chapters"] for t in c["turns"])
     words = len(spoken.split())
