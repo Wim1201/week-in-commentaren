@@ -10,6 +10,9 @@ Voor elk script in episodes/*.md:
                      komt uit maak_audio_lokaal.py; de stem wordt de eerste keer gedownload
                      naar --voices (de workflow bewaart die map in de cache).
        "elevenlabs"  ElevenLabs met de stemmen onder "elevenlabs"; vereist ELEVENLABS_API_KEY.
+                     "model" en "voice_settings" (stability, similarity_boost) gaan met elk
+                     verzoek mee. Eén verteller gaat via text-to-speech, het enige eindpunt
+                     dat ook similarity_boost aanneemt; twee stemmen via text-to-dialogue.
      Gewone alinea's (zonder 'A:'/'B:') zijn van de verteller (stem A),
   3. plakt alles met ffmpeg aan elkaar (korte pauzes tussen alinea's en thema's),
   4. bewaart hoofdstuktijden en een golfvorm voor de app,
@@ -23,6 +26,8 @@ Gebruik:
   python scripts/build_episodes.py --store store --voices voices
   python scripts/build_episodes.py --store store --fake-tts      # zonder stem: alleen een toon
   python scripts/build_episodes.py --show-engine                 # drukt engine=... en voice=... af
+  python scripts/build_episodes.py --dry-run                     # ElevenLabs: toont elk verzoek, verstuurt niets
+  python scripts/build_episodes.py --store store --force 2026-11-29   # opnieuw inspreken met de huidige stem
 """
 from __future__ import annotations
 
@@ -43,19 +48,28 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 API_BASE = "https://api.elevenlabs.io/v1"
 KEEP_EPISODES = int(os.environ.get("KEEP_EPISODES", "26"))   # half jaar
-TURN_PAUSE = 0.30       # ElevenLabs: seconden stilte tussen twee beurten (alleen bij losse beurten)
+OUTPUT_FORMAT = "mp3_44100_128"
+TURN_PAUSE = 0.30       # ElevenLabs: seconden stilte tussen twee verzoeken of losse beurten
 CHAPTER_PAUSE = 0.9     # ElevenLabs: seconden stilte tussen thema's (Piper: zie podcast.json)
 ENGINES = ("piper", "elevenlabs")
-DIALOGUE_CHUNK = 2400   # max. tekens per text-to-dialogue-verzoek
+DIALOGUE_CHUNK = 2400   # max. tekens per ElevenLabs-verzoek
 SAMPLE_RATE = 44100
 PEAK_COUNT = 240
 SPEAKER_RE = re.compile(r"^\s*([AB])\s*:\s*(.*)$")
+DRY_RUN = False         # --dry-run: ElevenLabs-verzoeken tonen in plaats van versturen
+_dry_log: list[int] = []   # tekens per getoond verzoek
 
 
 def annotate(message: str) -> None:
     print(f"! {message}", file=sys.stderr)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::error::{message}")
+
+
+def warn(message: str) -> None:
+    print(f"  ! {message}", file=sys.stderr)
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning::{message}")
 
 
 # ------------------------------------------------------------------ parsing
@@ -235,13 +249,70 @@ def render_chapter_piper(ch: dict, idx: int, work: Path, settings: dict, voices_
     return out
 
 
+def eleven_settings(cfg: dict) -> dict:
+    """Stemmen, model en voice_settings uit podcast.json ("elevenlabs").
+
+    "voice_settings" gaat ongewijzigd mee met elk text-to-speech-verzoek; wat er niet in staat,
+    blijft de standaard van ElevenLabs."""
+    eleven = cfg.get("elevenlabs") or cfg           # oude vorm: "voices" en "model" bovenaan
+    entries = eleven.get("voices") or {}
+    voices = {k: str(v.get("id", "")).strip() for k, v in entries.items()}
+    if not voices.get("A"):
+        raise ValueError('podcast.json: "elevenlabs" > "voices" > "A" > "id" ontbreekt')
+    settings = dict(eleven.get("voice_settings") or {})
+    for key in ("stability", "similarity_boost", "style"):
+        value = settings.get(key)
+        if value is not None and not (isinstance(value, (int, float)) and 0 <= value <= 1):
+            raise ValueError(f'podcast.json: "elevenlabs" > "voice_settings" > "{key}" is {value!r}, '
+                             "verwacht een getal van 0 tot en met 1")
+    return {"voices": voices,
+            "names": {k: v.get("name", k) for k, v in entries.items()},
+            "model": os.environ.get("ELEVENLABS_MODEL") or eleven.get("model", "eleven_v4"),
+            "voice_settings": settings}
+
+
+def check_elevenlabs(el: dict) -> None:
+    """Vraagt ElevenLabs of deze sleutel de stemmen kent. Kost geen tegoed. Mislukt de controle
+    (bijvoorbeeld een sleutel zonder leesrecht op stemmen), dan is dat alleen een waarschuwing."""
+    import requests
+    for speaker, voice in el["voices"].items():
+        try:
+            r = requests.get(f"{API_BASE}/voices/{voice}",
+                             headers={"xi-api-key": os.environ["ELEVENLABS_API_KEY"]}, timeout=30)
+        except requests.RequestException as exc:
+            warn(f"ElevenLabs: stem {speaker} niet gecontroleerd ({exc.__class__.__name__})")
+            continue
+        if r.status_code == 200:
+            print(f"ElevenLabs: stem {speaker} gevonden: {r.json().get('name')} ({voice})")
+        else:
+            warn(f"ElevenLabs: stem {speaker} ({voice}) niet gecontroleerd: "
+                 f"HTTP {r.status_code}: {r.text[:200]}")
+
+
+def _dry_post(url: str, payload: dict, out: Path) -> str:
+    """--dry-run: toont het verzoek dat naar ElevenLabs zou gaan en schrijft een toon als audio."""
+    texts = [payload["text"]] if "text" in payload else [i["text"] for i in payload["inputs"]]
+    shown = {k: v for k, v in payload.items() if k not in ("text", "inputs")}
+    if "inputs" in payload:
+        shown["voice_ids"] = sorted({i["voice_id"] for i in payload["inputs"]})
+    chars = sum(len(t) for t in texts)
+    _dry_log.append(chars)
+    print(f"    [niet verstuurd] POST {url}?output_format={OUTPUT_FORMAT}")
+    print(f"      {json.dumps(shown, ensure_ascii=False)}")
+    print(f"      tekst: {chars} tekens, begint met \"{texts[0][:48]}\"")
+    tts_fake(max(1.5, chars / 15), 210, out)
+    return ""
+
+
 def _post(url: str, payload: dict, out: Path) -> str:
+    if DRY_RUN:
+        return _dry_post(url, payload, out)
     import requests
     headers = {"xi-api-key": os.environ["ELEVENLABS_API_KEY"],
                "Content-Type": "application/json", "Accept": "audio/mpeg"}
     last = ""
     for attempt in range(4):
-        r = requests.post(url, params={"output_format": "mp3_44100_128"},
+        r = requests.post(url, params={"output_format": OUTPUT_FORMAT},
                           headers=headers, json=payload, timeout=600)
         if r.status_code == 200 and r.content:
             out.write_bytes(r.content)
@@ -254,18 +325,21 @@ def _post(url: str, payload: dict, out: Path) -> str:
     return last
 
 
-def tts_dialogue(turns: list[dict], voices: dict, model: str, out: Path) -> str:
-    """Whole stretch of conversation in one request: natural turn-taking."""
-    payload = {"inputs": [{"text": t["text"], "voice_id": voices[t["speaker"]]} for t in turns],
-               "model_id": model, "language_code": "nl",
-               "settings": {"stability": 0.55}}
+def tts_dialogue(turns: list[dict], el: dict, out: Path) -> str:
+    """Whole stretch of conversation in one request: natural turn-taking.
+    Dit eindpunt kent alleen stability; similarity_boost kan hier niet mee."""
+    payload = {"inputs": [{"text": t["text"], "voice_id": el["voices"][t["speaker"]]} for t in turns],
+               "model_id": el["model"], "language_code": "nl"}
+    if "stability" in el["voice_settings"]:
+        payload["settings"] = {"stability": el["voice_settings"]["stability"]}
     return _post(f"{API_BASE}/text-to-dialogue", payload, out)
 
 
-def tts_single(text: str, voice: str, model: str, out: Path) -> str:
-    payload = {"text": text, "model_id": model, "language_code": "nl",
-               "voice_settings": {"stability": 0.55, "similarity_boost": 0.8,
-                                  "style": 0.15, "use_speaker_boost": True, "speed": 1.0}}
+def tts_single(text: str, voice: str, el: dict, out: Path) -> str:
+    """Eén stem: de voice_settings uit podcast.json gaan in hun geheel mee."""
+    payload = {"text": text, "model_id": el["model"], "language_code": "nl"}
+    if el["voice_settings"]:
+        payload["voice_settings"] = el["voice_settings"]
     return _post(f"{API_BASE}/text-to-speech/{voice}", payload, out)
 
 
@@ -318,11 +392,11 @@ def chunk_turns(turns: list[dict], limit: int = DIALOGUE_CHUNK) -> list[list[dic
     return chunks
 
 
-def render_chapter(ch: dict, idx: int, work: Path, voices: dict, model: str, fake: bool) -> Path:
+def render_chapter(ch: dict, idx: int, work: Path, el: dict, fake: bool) -> Path:
     out = work / f"ch{idx:02d}.mp3"
     parts: list[Path] = []
+    gap = silence(TURN_PAUSE, work / "turnpause.mp3")
     if fake:
-        gap = silence(TURN_PAUSE, work / "turnpause.mp3")
         for k, t in enumerate(ch["turns"]):
             p = work / f"ch{idx:02d}_t{k:03d}.mp3"
             tts_fake(max(1.5, len(t["text"].split()) / 2.6), 210 if t["speaker"] == "A" else 120, p)
@@ -330,18 +404,35 @@ def render_chapter(ch: dict, idx: int, work: Path, voices: dict, model: str, fak
         concat(parts[:-1], out, work)
         return out
 
+    voices = el["voices"]
     for c, turns in enumerate(chunk_turns(ch["turns"])):
         p = work / f"ch{idx:02d}_d{c:02d}.mp3"
-        err = tts_dialogue(turns, voices, model, p)
+        speakers = sorted({t["speaker"] for t in turns})
+        unknown = [s for s in speakers if not voices.get(s)]
+        if unknown:
+            raise RuntimeError(f"stem {unknown[0]} staat niet onder \"elevenlabs\" > \"voices\" in podcast.json")
+        if parts:
+            parts.append(gap)
+        if len(speakers) == 1:
+            # Eén stem: text-to-speech, met stability én similarity_boost uit podcast.json.
+            err = tts_single("\n\n".join(t["text"] for t in turns), voices[speakers[0]], el, p)
+            if err:
+                warn(f"text-to-speech lukte niet ({err}); verder met text-to-dialogue, "
+                     "zonder similarity_boost")
+                err = tts_dialogue(turns, el, p)
+                if err:
+                    raise RuntimeError(f"ElevenLabs mislukt: {err}")
+            parts.append(p)
+            continue
+        err = tts_dialogue(turns, el, p)
         if not err:
             parts.append(p)
             continue
         # Fallback: each turn separately with text-to-speech, short pause in between.
-        print(f"  ! text-to-dialogue lukte niet ({err}); per beurt verder", file=sys.stderr)
-        gap = silence(TURN_PAUSE, work / "turnpause.mp3")
+        warn(f"text-to-dialogue lukte niet ({err}); per beurt verder")
         for k, t in enumerate(turns):
             q = work / f"ch{idx:02d}_d{c:02d}_t{k:03d}.mp3"
-            err2 = tts_single(t["text"], voices[t["speaker"]], model, q)
+            err2 = tts_single(t["text"], voices[t["speaker"]], el, q)
             if err2:
                 raise RuntimeError(f"ElevenLabs mislukt: {err2}")
             parts += [q, gap]
@@ -363,24 +454,29 @@ def waveform_peaks(path: Path, count: int = PEAK_COUNT) -> list[float]:
 
 
 def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
-                   voices_dir: Path) -> tuple[dict, bool]:
+                   voices_dir: Path, force: bool = False) -> tuple[dict, bool]:
     mp3, meta_path = audio_dir / f"{ep['id']}.mp3", audio_dir / f"{ep['id']}.json"
     if mp3.exists() and meta_path.exists():
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
-        if meta.get("hash") == ep["hash"]:
+        if meta.get("hash") == ep["hash"] and not force:
             print(f"= {ep['id']}: al ingesproken")
             return meta, False
 
     engine = "fake" if fake else engine_of(cfg)
-    chapter_pause, settings = CHAPTER_PAUSE, {}
-    eleven = cfg.get("elevenlabs") or cfg           # oude vorm: "voices" en "model" bovenaan
-    voices = {k: v["id"] for k, v in (eleven.get("voices") or {}).items()}
-    model = os.environ.get("ELEVENLABS_MODEL") or eleven.get("model", "eleven_v4")
+    chapter_pause, settings, el, voice, model = CHAPTER_PAUSE, {}, {}, "", "fake"
     if engine == "piper":
         settings = piper_settings(cfg)
         chapter_pause = settings["thema_pauze"]
-        model = "piper:" + settings["stemmen"]["A"]
+        voice = settings["stemmen"]["A"]
+        model = "piper:" + voice
+    elif engine == "elevenlabs":
+        el = eleven_settings(cfg)
+        model, voice = el["model"], el["names"]["A"]
     print(f"+ {ep['id']}: {len(ep['chapters'])} thema's, {ep['words']} woorden ({engine})")
+    if engine == "elevenlabs":
+        print(f"  ElevenLabs-stem: {voice} ({el['voices']['A']}), model {model}, "
+              f"voice_settings {json.dumps(el['voice_settings'])}")
+    dry_from = len(_dry_log)
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         gap = silence(chapter_pause, work / "chapterpause.mp3")
@@ -392,16 +488,20 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
             if engine == "piper":
                 p = render_chapter_piper(ch, i, work, settings, voices_dir)
             else:
-                p = render_chapter(ch, i, work, voices, model, fake)
+                p = render_chapter(ch, i, work, el, fake)
             starts.append(round(t, 2)); parts.append(p)
             d = duration_of(p); t += d
             print(f"  - {ch['title']}: {d:.1f} s")
         concat(parts, mp3, work, final=True)
+    if DRY_RUN:
+        sent = _dry_log[dry_from:]
+        print(f"  = {ep['id']}: {len(sent)} verzoeken, samen {sum(sent)} tekens (niets verstuurd)")
 
     meta = {"hash": ep["hash"], "duration": round(duration_of(mp3), 2),
             "bytes": mp3.stat().st_size,
             "chapters": [{"title": c["title"], "start": s} for c, s in zip(ep["chapters"], starts)],
             "peaks": waveform_peaks(mp3), "model": "fake" if fake else model,
+            "engine": engine, "voice": voice,
             "rendered": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     meta_path.write_text(json.dumps(meta), encoding="utf-8")
     return meta, True
@@ -455,6 +555,7 @@ def rss(cfg: dict, items: list[dict]) -> str:
 
 
 def main() -> int:
+    global DRY_RUN
     ap = argparse.ArgumentParser()
     ap.add_argument("--episodes", default=str(ROOT / "episodes"))
     ap.add_argument("--shownotes", default=str(ROOT / "shownotes"))
@@ -463,6 +564,12 @@ def main() -> int:
     ap.add_argument("--voices", default=str(ROOT / "voices"), help="map met Piper-stemmen")
     ap.add_argument("--show-engine", action="store_true",
                     help="druk alleen de stemkeuze af (engine=... en voice=...), voor de workflow")
+    ap.add_argument("--dry-run", action="store_true",
+                    help="ElevenLabs: toon elk verzoek (stem, model, instellingen) zonder het te "
+                         "versturen; kost geen tegoed en schrijft niets naar --store")
+    ap.add_argument("--force", default="", metavar="ID",
+                    help="spreek deze aflevering(en) opnieuw in, ook als het script niet is "
+                         "gewijzigd (bijv. 2026-11-29; meerdere met een komma)")
     args = ap.parse_args()
 
     # Namen met accenten mogen nooit stuklopen op een console die geen UTF-8 is (Windows).
@@ -473,27 +580,54 @@ def main() -> int:
     cfg = json.loads((ROOT / "podcast.json").read_text(encoding="utf-8"))
     try:
         engine = engine_of(cfg)
+        el = eleven_settings(cfg) if engine == "elevenlabs" else {}
     except ValueError as exc:
         annotate(str(exc))
         return 1
     if args.show_engine:
         print(f"engine={engine}")
-        print(f"voice={piper_settings(cfg)['stemmen']['A'] if engine == 'piper' else ''}")
+        if engine == "piper":
+            print(f"voice={piper_settings(cfg)['stemmen']['A']}")
+        else:
+            print(f"voice={el['names']['A']}")
+            print(f"voice_id={el['voices']['A']}")
+            print(f"model={el['model']}")
+            for key, value in el["voice_settings"].items():
+                print(f"{key}={value}")
         return 0
-    if not args.fake_tts and engine == "elevenlabs" and not os.environ.get("ELEVENLABS_API_KEY", "").strip():
-        annotate("Secret ELEVENLABS_API_KEY ontbreekt (Settings > Secrets and variables > Actions)")
+
+    paths = sorted(Path(args.episodes).glob("*.md"), reverse=True)[:KEEP_EPISODES]
+    force = {s.strip() for s in args.force.split(",") if s.strip()}
+    unknown = sorted(force - {p.stem for p in paths})
+    if unknown:
+        annotate(f"--force: geen aflevering {', '.join(unknown)} in {args.episodes}")
         return 1
+
+    dry_store = None
+    if args.dry_run:
+        if engine != "elevenlabs":
+            print(f'--dry-run toont ElevenLabs-verzoeken; "engine" is nu "{engine}".')
+            return 0
+        DRY_RUN = True
+        dry_store = tempfile.TemporaryDirectory()
+        args.store = dry_store.name      # nooit de echte opslag: de audio is hier alleen een toon
+        print("DROOG: er gaat niets naar ElevenLabs; hieronder staat wat er verstuurd zou worden.")
+    elif not args.fake_tts and engine == "elevenlabs":
+        if not os.environ.get("ELEVENLABS_API_KEY", "").strip():
+            annotate("Secret ELEVENLABS_API_KEY ontbreekt (Settings > Secrets and variables > Actions)")
+            return 1
+        check_elevenlabs(el)
 
     store = Path(args.store)
     audio_dir = store / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
-    paths = sorted(Path(args.episodes).glob("*.md"), reverse=True)[:KEEP_EPISODES]
 
     items, new, failed = [], [], 0
     for path in paths:
         try:
             ep = parse_episode(path)
-            meta, fresh = render_episode(ep, audio_dir, cfg, args.fake_tts, Path(args.voices))
+            meta, fresh = render_episode(ep, audio_dir, cfg, args.fake_tts, Path(args.voices),
+                                         force=ep["id"] in force)
         except Exception as exc:   # oudere afleveringen blijven publiceerbaar
             annotate(f"{path.name}: {exc}")
             failed += 1
@@ -527,6 +661,10 @@ def main() -> int:
     (store / "feed.xml").write_text(rss(cfg, items), encoding="utf-8")
     (store / "new_episodes.txt").write_text("\n".join(new), encoding="utf-8")
     print(f"feed: {len(items)} afleveringen, nieuw: {', '.join(new) or 'geen'}")
+    if dry_store:
+        print(f"DROOG: {len(_dry_log)} verzoeken, samen {sum(_dry_log)} tekens; niets verstuurd, "
+              "niets bewaard.")
+        dry_store.cleanup()
     return 1 if failed else 0
 
 

@@ -8,7 +8,7 @@
   "subcategory": "Politics",
   "explicit": false,
   "site_url": "https://wim1201.github.io/week-in-commentaren/",
-  "engine": "piper",
+  "engine": "elevenlabs",
   "piper": {
     "voice": "nl_BE-nathalie-medium",
     "tempo": 1.08,
@@ -17,16 +17,15 @@
   },
   "elevenlabs": {
     "model": "eleven_v4",
+    "voice_settings": {
+      "stability": 0.5,
+      "similarity_boost": 0.9
+    },
     "voices": {
       "A": {
-        "name": "Linda BB",
-        "id": "XCOm4Hr4NoqIsKeVFU2y",
-        "role": "presentatrice"
-      },
-      "B": {
-        "name": "Alexander - Warm, Natural Dutch Narrator",
-        "id": "g5MYumTmZlFU9tYSmTp9",
-        "role": "presentator"
+        "name": "Wim",
+        "id": "FtCf7mUsqtdPve1GUmYE",
+        "role": "verteller"
       }
     }
   },

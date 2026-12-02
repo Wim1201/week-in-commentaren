@@ -43,7 +43,7 @@ Werkwijze per krant:
 
 ### 2. Script schrijven: `episodes/<ID>.md`
 
-Formaat (precies zo; één verteller, Nathalie, in gewone alinea's zonder sprekerlabels):
+Formaat (precies zo; één verteller, Wim, in gewone alinea's zonder sprekerlabels):
 
 ```
 ---
@@ -70,7 +70,7 @@ summary: <één of twee zinnen>
 ```
 
 Inhoud en stijl:
-- Een rustig, toegankelijk overzicht, voorgelezen door één verteller (een vrouw, Nathalie), als een
+- Een rustig, toegankelijk overzicht, voorgelezen door één verteller (een man: de gekloonde stem van Wim), als een
   zakelijk radiobulletin in de ik-loze vorm: geen "we", geen gesprek, geen wedervragen. Ongeveer tien minuten:
   1.400 tot 1.600 woorden gesproken tekst. Bij te weinig betrouwbare informatie: korter, geen opvulling.
 - Begin met de behandelde periode ("... van zondag ... tot en met zaterdag ..."). Noem in de opening
@@ -87,7 +87,9 @@ Inhoud en stijl:
 Neem de vorige shownotes in `shownotes/` als voorbeeld. Per krant een kopje met hoe de krant het
 commentaar noemt, daaronder per commentaar: **titel** — datum — oorspronkelijke URL. Daarna altijd
 een sectie `## Ontbrekende en indirecte bronnen` (ook als die leeg is: "geen") en een sectie
-`## Over deze aflevering` met de fotovermelding (overnemen uit de vorige shownotes).
+`## Over deze aflevering` met de regel `- Stem: ElevenLabs, de gekloonde stem van Wim.` en de
+fotovermelding (overnemen uit de vorige shownotes).
+Geen vierkante haken in het script: de stem leest tekst tussen [ en ] niet voor maar voert die uit als aanwijzing.
 
 ### 4. Controleren
 

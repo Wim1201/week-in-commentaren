@@ -2,7 +2,9 @@
 # shownotes en podcastfeed via GitHub Pages.
 # Welke stem: "engine" in podcast.json.
 #   "piper"       gratis computerstem, draait hier in de Action; geen secrets nodig.
-#   "elevenlabs"  ElevenLabs; vereist het secret ELEVENLABS_API_KEY.
+#   "elevenlabs"  ElevenLabs; vereist het secret ELEVENLABS_API_KEY. Stem, model en
+#                 voice_settings (stability, similarity_boost) staan onder "elevenlabs".
+# Een aflevering opnieuw inspreken met de huidige stem: Actions > Run workflow > "opnieuw".
 # De audio staat op de aparte branch "audio" (telkens overschreven, laatste 26 afleveringen),
 # zodat de gewone geschiedenis niet elke week megabytes groeit.
 name: Publiceer De week in commentaren
@@ -14,6 +16,11 @@ on:
             "scripts/maak_audio_lokaal.py", "scripts/requirements.txt", "podcast.json",
             ".github/workflows/**"]
   workflow_dispatch:
+    inputs:
+      opnieuw:
+        description: "Opnieuw inspreken met de huidige stem, bijv. 2026-11-29 (leeg = alleen nieuwe afleveringen)"
+        required: false
+        default: ""
 
 permissions:
   contents: write
@@ -75,7 +82,8 @@ jobs:
       - name: Installeer Python-pakketten
         run: pip install -q -r scripts/requirements.txt
 
-      # De stemkeuze staat in podcast.json: "engine" en, voor Piper, "piper" > "voice".
+      # De stemkeuze staat in podcast.json: "engine" en, voor Piper, "piper" > "voice". Bij
+      # ElevenLabs staan hier ook stem, model en voice_settings in het logboek.
       - name: Lees stemkeuze uit podcast.json
         id: stem
         run: |
@@ -106,8 +114,9 @@ jobs:
         env:
           ELEVENLABS_API_KEY: ${{ steps.stem.outputs.engine == 'elevenlabs' && secrets.ELEVENLABS_API_KEY || '' }}
           ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL }}
+          OPNIEUW: ${{ inputs.opnieuw }}
           TZ: Europe/Amsterdam
-        run: python scripts/build_episodes.py --store store --voices voices
+        run: python scripts/build_episodes.py --store store --voices voices ${OPNIEUW:+--force "$OPNIEUW"}
 
       - name: Controleer duur nieuwe aflevering(en)
         run: |

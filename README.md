@@ -2,7 +2,7 @@
 
 Elke zondagochtend een podcast van ongeveer tien minuten: wat de hoofdredactionele commentaren van
 NRC, de Volkskrant, Trouw en De Telegraaf de afgelopen week (zondag tot en met zaterdag) betoogden,
-per thema naast elkaar gezet. Eén verteller (Nathalie, computerstem Piper), in eigen woorden;
+per thema naast elkaar gezet. Eén verteller (de gekloonde stem van Wim, via ElevenLabs), in eigen woorden;
 bronnen staan in de shownotes. Een web-app met de foto van het Binnenhof, die je via Safari op het
 beginscherm van je iPhone zet.
 
@@ -11,12 +11,14 @@ App: <https://wim1201.github.io/week-in-commentaren/> · Podcastfeed: <https://w
 ## Werkwijze sinds 1 december 2026
 
 Zoals het Wielerbulletin: de pc schrijft en pusht het script, GitHub maakt de audio en publiceert de app.
-Voor de audio zijn geen accounts, sleutels of tegoed nodig.
+Sinds 2 december 2026 is de stem de eigen gekloonde ElevenLabs-stem "Wim"; daarvoor is het secret
+`ELEVENLABS_API_KEY` nodig en het kost tegoed bij ElevenLabs (ongeveer 10.500 tekens per aflevering).
+Piper staat als gratis reserve klaar (zie *De stem*). De andere podcasts blijven op Piper.
 
 | Wanneer | Wie | Wat |
 |---|---|---|
 | zondag 06:30 | Taakplanner-taak "De week in commentaren" → `scripts\weekelijks.bat` | Start Chrome als die niet draait, `weekinfo.py` zet `logs\opdracht.md` klaar (uit `scripts\weekly.md`), `claude --chrome -p` schrijft `episodes\<zondag>.md` en `shownotes\<zondag>.md`, `check_episode.py` controleert. Daarna commit het .bat-bestand die twee bestanden ("Aflevering <datum> via pc") en pusht naar `main`. Claude voert zelf geen git uit. Op de pc wordt geen mp3 meer gemaakt. |
-| direct na de push | GitHub Action `publish.yml` | Leest de stemkeuze uit `podcast.json`, spreekt nieuwe of gewijzigde afleveringen in (Piper), plakt alles met ffmpeg aan elkaar, berekent hoofdstuktijden en golfvorm, schrijft `feed.json` en `feed.xml`, bewaart de audio op de branch `audio` en publiceert via GitHub Pages. Duurt een paar minuten. |
+| direct na de push | GitHub Action `publish.yml` | Leest de stemkeuze uit `podcast.json`, spreekt nieuwe of gewijzigde afleveringen in (ElevenLabs, stem "Wim"), plakt alles met ffmpeg aan elkaar, berekent hoofdstuktijden en golfvorm, schrijft `feed.json` en `feed.xml`, bewaart de audio op de branch `audio` en publiceert via GitHub Pages. Duurt een paar minuten. |
 | aan het eind van die run | ntfy | Melding "De week in commentaren staat in de app" met de titel van de aflevering; tik erop om de app te openen. Alleen als er echt een nieuwe aflevering is ingesproken. |
 
 Belangrijk:
@@ -45,27 +47,59 @@ Belangrijk:
 De stemkeuze staat op één plek, in `podcast.json`:
 
 ```json
-"engine": "piper",
+"engine": "elevenlabs",
 "piper": { "voice": "nl_BE-nathalie-medium", "tempo": 1.08, "paragraph_pause": 0.35, "chapter_pause": 1.0 },
-"elevenlabs": { "model": "eleven_v4", "voices": { "A": { ... "Linda BB" ... }, "B": { ... "Alexander" ... } } }
+"elevenlabs": {
+  "model": "eleven_v4",
+  "voice_settings": { "stability": 0.5, "similarity_boost": 0.9 },
+  "voices": { "A": { "name": "Wim", "id": "FtCf7mUsqtdPve1GUmYE", "role": "verteller" } }
+}
 ```
 
-- `"engine": "piper"` (nu): de gratis computerstem Piper, in de GitHub Action zelf. Geen secrets nodig.
-  Eén verteller: `voice` is `<taal>-<naam>-<kwaliteit>` uit <https://huggingface.co/rhasspy/piper-voices>
+- `"engine": "elevenlabs"` (nu): de eigen gekloonde stem "Wim" bij ElevenLabs, één verteller (stem A).
+  Vereist het secret `ELEVENLABS_API_KEY` (zie *GitHub*) en de stem in *Mijn stemmen* bij ElevenLabs.
+  `model` en `voice_settings` gaan met elk verzoek mee; wat niet in `voice_settings` staat, blijft de
+  standaard van ElevenLabs. Elk thema gaat als één verzoek (of twee bij meer dan 2.400 tekens) naar
+  `text-to-speech`, het enige eindpunt dat naast `stability` ook `similarity_boost` aanneemt. Weigert
+  dat eindpunt, dan probeert het script `text-to-dialogue` (alleen `stability`) en staat er een
+  waarschuwing bij de run. Aan het begin van de run vraagt het script ElevenLabs of de sleutel de stem
+  kent (kost geen tegoed; de naam staat dan in het logboek). Ongeveer 10.500 tekens per aflevering.
+- `"engine": "piper"` (reserve): de gratis computerstem Piper, in de GitHub Action zelf. Geen secrets
+  nodig; de Action krijgt de ElevenLabs-sleutel dan niet eens mee. Terugzetten = alleen `engine` wijzigen
+  en pushen. `voice` is `<taal>-<naam>-<kwaliteit>` uit <https://huggingface.co/rhasspy/piper-voices>
   (bijvoorbeeld `nl_NL-ronnie-medium` of `nl_NL-pim-medium`). `tempo`: hoger is rustiger. `paragraph_pause` en
   `chapter_pause`: seconden stilte tussen alinea's en tussen thema's. De Action downloadt de stem één keer
   (ongeveer 60 MB) en bewaart hem in de Actions-cache.
-- `"engine": "elevenlabs"`: ElevenLabs met de stemmen onder `elevenlabs`. Vereist het secret
-  `ELEVENLABS_API_KEY` (GitHub → Settings → Secrets and variables → Actions) en de twee stemmen in *Mijn
-  stemmen* bij ElevenLabs. Ongeveer 10.000 tekens per aflevering. Bij "piper" krijgt de Action die sleutel
-  niet eens mee.
 
 Een andere stem geldt alleen voor nieuwe of gewijzigde afleveringen; wat al is ingesproken blijft zoals het is.
+Een bestaande aflevering toch opnieuw inspreken met de huidige stem: Actions → *Publiceer De week in
+commentaren* → *Run workflow* → vul bij "opnieuw" de datum in (bijvoorbeeld `2026-11-29`). Dat kost bij
+ElevenLabs opnieuw tegoed.
+
 `build_episodes.py` en `publish.yml` lezen deze keuze; de Piper-code zelf (stem downloaden, laden, voorlezen)
 staat in `scripts\maak_audio_lokaal.py` en wordt door `build_episodes.py` gebruikt.
 
+Controleren zonder tegoed te gebruiken: `python scripts/build_episodes.py --dry-run` toont per verzoek het
+adres (met de stem), het model, de `voice_settings` en het aantal tekens, verstuurt niets en schrijft niets
+naar `store\`.
+
 Alle tekst wordt als UTF-8 gelezen en geschreven (`PYTHONUTF8` in `publish.yml`, `PYTHONIOENCODING` in
 `weekelijks.bat`), zodat tekens als é, ë en ï in titels en shownotes goed blijven.
+
+### Getest op 02-12-2026 (overstap naar de stem "Wim")
+
+- De stem "Wim" (`FtCf7mUsqtdPve1GUmYE`, gekloond) staat in het ElevenLabs-account; het model `eleven_v4`
+  bestaat.
+- `build_episodes.py --show-engine` (de stap waarmee de Action de stem kiest) geeft `engine=elevenlabs`,
+  `voice=Wim`, `model=eleven_v4`, `stability=0.5` en `similarity_boost=0.9`. De Piper-stappen in
+  `publish.yml` worden dan overgeslagen.
+- Droog op de pc, met elke netwerkaanroep geblokkeerd: `--dry-run` toont voor 29-11 negen verzoeken
+  (10.482 tekens) en voor 15-11 acht (10.198 tekens), alle naar
+  `text-to-speech/FtCf7mUsqtdPve1GUmYE` met `"model_id": "eleven_v4"` en
+  `"voice_settings": {"stability": 0.5, "similarity_boost": 0.9}`. Niets verstuurd, niets bewaard.
+- Zonder sleutel stopt het script met "Secret ELEVENLABS_API_KEY ontbreekt". `--force` met nep-audio
+  spreekt alleen de genoemde aflevering opnieuw in. Met `"engine": "piper"` werkt de keuze als voorheen.
+- Nog niet in het echt gezien: een run op GitHub met de sleutel, en hoe de stem klinkt.
 
 ### Getest op 01-12-2026
 
@@ -109,8 +143,15 @@ gewone alinea's, zonder sprekerlabels (één verteller)
 3. **Secret `NTFY_TOPIC`** (Settings → Secrets and variables → Actions): het ntfy-onderwerp uit `.ntfy_topic`,
    voor de melding aan het eind van de run. Opnieuw zetten kan vanuit deze map met
    `gh secret set NTFY_TOPIC < .ntfy_topic`. Zonder dit secret werkt alles, alleen zonder melding.
-4. **Handmatig publiceren**: Actions → *Publiceer De week in commentaren* → *Run workflow*.
-5. **Op de iPhone**: open de app-link in Safari → Deel-knop → *Zet op beginscherm*. De app heet daar
+4. **Secret `ELEVENLABS_API_KEY`** (nodig sinds 02-12-2026): dezelfde sleutel als bij het Wielerbulletin.
+   GitHub laat een bestaand secret niet meer zien, dus neem de sleutel uit je eigen bewaarplaats of maak bij
+   ElevenLabs een nieuwe (Developers → API Keys). Toevoegen: open
+   <https://github.com/Wim1201/week-in-commentaren/settings/secrets/actions/new>, naam `ELEVENLABS_API_KEY`,
+   plak de sleutel, *Add secret*. Of vanuit deze map `gh secret set ELEVENLABS_API_KEY` (vraagt de sleutel,
+   toont hem niet). Zonder dit secret mislukt de run zolang `"engine": "elevenlabs"` is.
+5. **Handmatig publiceren**: Actions → *Publiceer De week in commentaren* → *Run workflow*. Met een datum
+   bij "opnieuw" wordt die aflevering opnieuw ingesproken met de huidige stem.
+6. **Op de iPhone**: open de app-link in Safari → Deel-knop → *Zet op beginscherm*. De app heet daar
    "Commentaren". In een podcast-app kun je de feed-link toevoegen. Voor de meldingen: de app *ntfy* met
    het onderwerp uit `.ntfy_topic`.
 
@@ -129,17 +170,22 @@ Testen: `schtasks /Run /TN "De week in commentaren"` en daarna `logs\taakplanner
 
 ## Kosten
 
-Geen. Piper draait in de GitHub Action; Actions en Pages zijn gratis voor een publieke repository.
-De Claude-run gebruikt je Claude-abonnement.
+ElevenLabs: ongeveer 10.500 tekens tegoed per aflevering, dus rond 45.000 per maand. Actions en Pages zijn
+gratis voor een publieke repository; de Claude-run gebruikt je Claude-abonnement. Met `"engine": "piper"`
+kost de audio niets.
 
 ## Lokaal testen
 
 ```
 pip install -r scripts/requirements.txt          (plus ffmpeg)
 python scripts/check_episode.py 2026-11-29 --links
-python scripts/build_episodes.py --store store --voices voices      (met Piper, zoals in de Action)
+python scripts/build_episodes.py --dry-run                          (ElevenLabs: toont de verzoeken, verstuurt niets)
 python scripts/build_episodes.py --store store --fake-tts           (zonder stem: alleen een toon)
+python scripts/build_episodes.py --store store --voices voices      (zoals in de Action)
 ```
+
+Let op: de laatste regel spreekt bij `"engine": "elevenlabs"` echt in en kost tegoed als de sleutel in
+`ELEVENLABS_API_KEY` staat; zonder sleutel stopt hij met een foutmelding.
 
 Het resultaat staat in `store\` (staat in `.gitignore`): `store\audio\<datum>.mp3`, `feed.json` en `feed.xml`.
 
@@ -177,3 +223,6 @@ via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Binnenhof,_Den_H
 - 29-11-2026: eerste run via de Taakplanner geslaagd (`episodes\2026-11-29.md`, 1606 woorden).
 - 01-12-2026: naar GitHub en de app; audio met Piper in de Action, stemkeuze in `podcast.json`. De afleveringen
   van 15-11 en 29-11 zijn gepusht.
+- 02-12-2026: overstap naar de eigen gekloonde ElevenLabs-stem "Wim" (`eleven_v4`, stability 0,5,
+  similarity_boost 0,9), één verteller. `build_episodes.py` stuurt die instellingen mee en kreeg `--dry-run`
+  en `--force`; `publish.yml` kreeg het veld "opnieuw". Piper blijft als reserve in `podcast.json` staan.
