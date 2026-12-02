@@ -4,6 +4,9 @@
 #   "piper"       gratis computerstem, draait hier in de Action; geen secrets nodig.
 #   "elevenlabs"  ElevenLabs; vereist het secret ELEVENLABS_API_KEY. Stem, model en
 #                 voice_settings (stability, similarity_boost) staan onder "elevenlabs".
+#                 Vóór het inspreken vraagt build_episodes.py op hoeveel tekens er deze maand
+#                 nog over zijn; te weinig (aflevering + 5000) of niet op te vragen betekent:
+#                 inspreken met Piper, gewoon publiceren en een ntfy-melding sturen.
 # Een aflevering opnieuw inspreken met de huidige stem: Actions > Run workflow > "opnieuw".
 # De audio staat op de aparte branch "audio" (telkens overschreven, laatste 26 afleveringen),
 # zodat de gewone geschiedenis niet elke week megabytes groeit.
@@ -92,27 +95,28 @@ jobs:
           cat "$RUNNER_TEMP/stemkeuze.txt" >> "$GITHUB_OUTPUT"
 
       # De Piper-stem (ongeveer 60 MB) wordt één keer van Hugging Face gehaald en daarna in de
-      # Actions-cache bewaard, zodat de zondagse run niet van die site afhangt.
+      # Actions-cache bewaard, zodat de zondagse run niet van die site afhangt. Altijd nodig:
+      # Piper is de gekozen stem of de reserve als het ElevenLabs-tegoed te laag is.
       - name: Piper-stem uit cache
-        if: steps.stem.outputs.engine == 'piper'
         uses: actions/cache@v4
         with:
           path: voices
-          key: piper-voice-${{ steps.stem.outputs.voice }}
+          key: piper-voice-${{ steps.stem.outputs.piper_voice }}
 
       # Stond de stem niet in de cache, dan nu downloaden: een probleem met de stem blijkt dan
       # op de dag dat hij gewijzigd wordt en niet pas bij de volgende aflevering.
       - name: Piper-stem klaarzetten
-        if: steps.stem.outputs.engine == 'piper'
         env:
-          PIPER_VOICE: ${{ steps.stem.outputs.voice }}
+          PIPER_VOICE: ${{ steps.stem.outputs.piper_voice }}
         run: |
           python -c "import os, sys; sys.path.insert(0, 'scripts'); from maak_audio_lokaal import stem_bestand; print(stem_bestand(os.environ['PIPER_VOICE'], 'voices'))"
 
       # Bij "piper" krijgt deze stap geen sleutel mee; alleen bij "elevenlabs" het secret.
+      # NTFY_TOPIC is voor de melding als een aflevering door te weinig tegoed naar Piper gaat.
       - name: Maak audio (${{ steps.stem.outputs.engine }})
         env:
           ELEVENLABS_API_KEY: ${{ steps.stem.outputs.engine == 'elevenlabs' && secrets.ELEVENLABS_API_KEY || '' }}
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           ELEVENLABS_MODEL: ${{ vars.ELEVENLABS_MODEL }}
           OPNIEUW: ${{ inputs.opnieuw }}
           TZ: Europe/Amsterdam

@@ -13,7 +13,8 @@ App: <https://wim1201.github.io/week-in-commentaren/> · Podcastfeed: <https://w
 Zoals het Wielerbulletin: de pc schrijft en pusht het script, GitHub maakt de audio en publiceert de app.
 Sinds 2 december 2026 is de stem de eigen gekloonde ElevenLabs-stem "Wim"; daarvoor is het secret
 `ELEVENLABS_API_KEY` nodig en het kost tegoed bij ElevenLabs (ongeveer 10.500 tekens per aflevering).
-Piper staat als gratis reserve klaar (zie *De stem*). De andere podcasts blijven op Piper.
+Piper staat als gratis reserve klaar (zie *De stem*) en neemt het vanzelf over als het ElevenLabs-tegoed te
+laag is; je krijgt dan een melding.
 
 | Wanneer | Wie | Wat |
 |---|---|---|
@@ -52,7 +53,8 @@ De stemkeuze staat op één plek, in `podcast.json`:
 "elevenlabs": {
   "model": "eleven_v4",
   "voice_settings": { "stability": 0.5, "similarity_boost": 0.9 },
-  "voices": { "A": { "name": "Wim", "id": "FtCf7mUsqtdPve1GUmYE", "role": "verteller" } }
+  "voices": { "A": { "name": "Wim", "id": "FtCf7mUsqtdPve1GUmYE", "role": "verteller" } },
+  "credit_margin": 5000
 }
 ```
 
@@ -64,6 +66,15 @@ De stemkeuze staat op één plek, in `podcast.json`:
   dat eindpunt, dan probeert het script `text-to-dialogue` (alleen `stability`) en staat er een
   waarschuwing bij de run. Aan het begin van de run vraagt het script ElevenLabs of de sleutel de stem
   kent (kost geen tegoed; de naam staat dan in het logboek). Ongeveer 10.500 tekens per aflevering.
+- **Veiligheid bij ElevenLabs** (sinds 02-12-2026): vóór het inspreken vraagt het script op hoeveel tekens
+  er deze maand nog over zijn (kost niets). Is dat minder dan het aantal tekens van de aflevering plus
+  `credit_margin` (5.000), dan wordt de aflevering met Piper ingesproken en gewoon gepubliceerd, en krijg je
+  de ntfy-melding "ElevenLabs-tegoed bijna op, aflevering met Piper ingesproken" (met het tegoed en wat er
+  nodig was). Hetzelfde gebeurt als het tegoed niet op te vragen is (sleutel ontbreekt of is ongeldig,
+  ElevenLabs onbereikbaar); de melding noemt dan de reden. Zo'n aflevering blijft de Piper-opname tot je hem
+  met "opnieuw" opnieuw laat inspreken. De controle geldt ook voor "opnieuw". De Piper-stem staat daarom
+  altijd klaar in de Actions-cache. Elke run zet het tegoed ook in het logboek van de stap "Maak audio"
+  ("ElevenLabs-tegoed: nog … tekens deze maand"), ook als er niets wordt ingesproken.
 - `"engine": "piper"` (reserve): de gratis computerstem Piper, in de GitHub Action zelf. Geen secrets
   nodig; de Action krijgt de ElevenLabs-sleutel dan niet eens mee. Terugzetten = alleen `engine` wijzigen
   en pushen. `voice` is `<taal>-<naam>-<kwaliteit>` uit <https://huggingface.co/rhasspy/piper-voices>
@@ -81,10 +92,31 @@ staat in `scripts\maak_audio_lokaal.py` en wordt door `build_episodes.py` gebrui
 
 Controleren zonder tegoed te gebruiken: `python scripts/build_episodes.py --dry-run` toont per verzoek het
 adres (met de stem), het model, de `voice_settings` en het aantal tekens, verstuurt niets en schrijft niets
-naar `store\`.
+naar `store\`. Met `--dry-run --credit 3000` doet het script alsof er nog 3.000 tekens tegoed zijn, zodat je
+de terugval naar Piper en de melding ziet (Piper draait dan niet echt). Zonder `--credit` en zonder sleutel
+op de pc slaat de droge run de tegoedcontrole over.
 
 Alle tekst wordt als UTF-8 gelezen en geschreven (`PYTHONUTF8` in `publish.yml`, `PYTHONIOENCODING` in
 `weekelijks.bat`), zodat tekens als é, ë en ï in titels en shownotes goed blijven.
+
+### Getest op 02-12-2026 (tegoedcontrole)
+
+Alles op de pc, zonder tegoed te gebruiken; er is niets opnieuw ingesproken en niets naar GitHub gepusht.
+
+- Droog, met elke netwerkverbinding geblokkeerd (`--dry-run --credit N`, aflevering 29-11, 10.482 tekens): bij
+  40.000 en bij 15.482 tekens (precies genoeg) gaan de negen verzoeken naar ElevenLabs met de stem "Wim"; bij
+  15.481 en 12.000 tekens wordt het Piper met de melding "ElevenLabs-tegoed bijna op, aflevering met Piper
+  ingesproken (nog 12.000 tekens, nodig 10.482 plus 5.000 reserve)".
+- Volledige run met een nagemaakt ElevenLabs en ntfy (geen internet) en echte Piper: bij 12.000 tekens gaat er
+  geen enkel spraakverzoek naar ElevenLabs, spreekt Nathalie de aflevering in (10:27), staat hij in de feed en
+  gaat de melding naar ntfy. Bij 40.000 tekens vraagt het script eerst het tegoed op en stuurt dan negen
+  spraakverzoeken met `eleven_v4`, stability 0,5 en similarity_boost 0,9.
+- De huidige afleveringen met een kopie van de audio-branch: beide "al ingesproken", geen enkel verzoek naar
+  ElevenLabs. De eerstvolgende push spreekt dus niets opnieuw in.
+- `--show-engine` geeft nu ook `piper_voice=nl_BE-nathalie-medium`; daarmee zet `publish.yml` de Piper-stem
+  altijd klaar.
+- Nog niet in het echt gezien: of de sleutel in het secret het tegoed mag opvragen (blijkt bij de eerste
+  nieuwe aflevering, zondag 6 december 2026) en de melding bij een echte terugval.
 
 ### Getest op 02-12-2026 (overstap naar de stem "Wim")
 
@@ -152,7 +184,8 @@ gewone alinea's, zonder sprekerlabels (één verteller)
    ElevenLabs een nieuwe (Developers → API Keys). Toevoegen: open
    <https://github.com/Wim1201/week-in-commentaren/settings/secrets/actions/new>, naam `ELEVENLABS_API_KEY`,
    plak de sleutel, *Add secret*. Of vanuit deze map `gh secret set ELEVENLABS_API_KEY` (vraagt de sleutel,
-   toont hem niet). Zonder dit secret mislukt de run zolang `"engine": "elevenlabs"` is.
+   toont hem niet). Zonder dit secret, of met een sleutel die het tegoed niet mag opvragen (bij beperkte
+   rechten: leesrecht op *User*), wordt een nieuwe aflevering met Piper ingesproken en krijg je een melding.
 5. **Handmatig publiceren**: Actions → *Publiceer De week in commentaren* → *Run workflow*. Met een datum
    bij "opnieuw" wordt die aflevering opnieuw ingesproken met de huidige stem.
 6. **Op de iPhone**: open de app-link in Safari → Deel-knop → *Zet op beginscherm*. De app heet daar
@@ -230,3 +263,6 @@ via [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:Binnenhof,_Den_H
 - 02-12-2026: overstap naar de eigen gekloonde ElevenLabs-stem "Wim" (`eleven_v4`, stability 0,5,
   similarity_boost 0,9), één verteller. `build_episodes.py` stuurt die instellingen mee en kreeg `--dry-run`
   en `--force`; `publish.yml` kreeg het veld "opnieuw". Piper blijft als reserve in `podcast.json` staan.
+- 02-12-2026: tegoedcontrole vóór het inspreken bij ElevenLabs: bij minder dan de aflevering plus 5.000 tekens
+  (of als het tegoed niet op te vragen is) wordt de aflevering met Piper ingesproken, gewoon gepubliceerd en
+  volgt er een ntfy-melding. `build_episodes.py` kreeg `--credit` voor de droge test.

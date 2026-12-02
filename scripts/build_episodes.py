@@ -13,7 +13,11 @@ Voor elk script in episodes/*.md:
                      "model" en "voice_settings" (stability, similarity_boost) gaan met elk
                      verzoek mee. Eén verteller gaat via text-to-speech, het enige eindpunt
                      dat ook similarity_boost aanneemt; twee stemmen via text-to-dialogue.
-     Gewone alinea's (zonder 'A:'/'B:') zijn van de verteller (stem A),
+     Gewone alinea's (zonder 'A:'/'B:') zijn van de verteller (stem A).
+     Veiligheid bij ElevenLabs: vóór het inspreken vraagt het script op hoeveel tekens er deze
+     maand nog over zijn (kost niets). Is dat minder dan de aflevering plus "credit_margin"
+     (5000), of is het niet op te vragen, dan wordt de aflevering met Piper ingesproken, gewoon
+     gepubliceerd en volgt er een ntfy-melding,
   3. plakt alles met ffmpeg aan elkaar (korte pauzes tussen alinea's en thema's),
   4. bewaart hoofdstuktijden en een golfvorm voor de app,
   5. schrijft feed.json (voor de app) en feed.xml (podcastfeed met shownotes).
@@ -27,6 +31,7 @@ Gebruik:
   python scripts/build_episodes.py --store store --fake-tts      # zonder stem: alleen een toon
   python scripts/build_episodes.py --show-engine                 # drukt engine=... en voice=... af
   python scripts/build_episodes.py --dry-run                     # ElevenLabs: toont elk verzoek, verstuurt niets
+  python scripts/build_episodes.py --dry-run --credit 3000       # idem, alsof er nog 3000 tekens tegoed zijn
   python scripts/build_episodes.py --store store --force 2026-11-29   # opnieuw inspreken met de huidige stem
 """
 from __future__ import annotations
@@ -56,7 +61,9 @@ DIALOGUE_CHUNK = 2400   # max. tekens per ElevenLabs-verzoek
 SAMPLE_RATE = 44100
 PEAK_COUNT = 240
 SPEAKER_RE = re.compile(r"^\s*([AB])\s*:\s*(.*)$")
+CREDIT_MARGIN = 5000    # tekens die na een ElevenLabs-aflevering over moeten blijven
 DRY_RUN = False         # --dry-run: ElevenLabs-verzoeken tonen in plaats van versturen
+DRY_CREDIT: int | None = None   # --dry-run --credit N: doe alsof er nog N tekens tegoed zijn
 _dry_log: list[int] = []   # tekens per getoond verzoek
 
 
@@ -70,6 +77,31 @@ def warn(message: str) -> None:
     print(f"  ! {message}", file=sys.stderr)
     if os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::warning::{message}")
+
+
+def dots(n: int) -> str:
+    """12345 -> 12.345"""
+    return f"{n:,}".replace(",", ".")
+
+
+def notify(title: str, message: str, send: bool = True) -> None:
+    """Melding naar de telefoon via ntfy.sh (onderwerp: NTFY_TOPIC). Laat de run nooit mislukken."""
+    print(f"  melding: {title}: {message}")
+    if not send:
+        print("  (droog: melding niet verstuurd)")
+        return
+    topic = os.environ.get("NTFY_TOPIC", "").strip()
+    if not topic:
+        print("  (geen NTFY_TOPIC ingesteld: melding niet verstuurd)")
+        return
+    import requests
+    try:
+        r = requests.post(f"https://ntfy.sh/{topic}", data=message.encode("utf-8"),
+                          headers={"Title": title, "Tags": "warning"}, timeout=30)
+        r.raise_for_status()
+        print("  melding verstuurd")
+    except requests.RequestException as exc:
+        warn(f"de melding via ntfy is niet verstuurd ({exc.__class__.__name__})")
 
 
 # ------------------------------------------------------------------ parsing
@@ -268,7 +300,62 @@ def eleven_settings(cfg: dict) -> dict:
     return {"voices": voices,
             "names": {k: v.get("name", k) for k, v in entries.items()},
             "model": os.environ.get("ELEVENLABS_MODEL") or eleven.get("model", "eleven_v4"),
-            "voice_settings": settings}
+            "voice_settings": settings,
+            "credit_margin": int(eleven.get("credit_margin", CREDIT_MARGIN))}
+
+
+def eleven_chars(ep: dict) -> int:
+    """Aantal tekens dat ElevenLabs voor deze aflevering krijgt (per verzoek, met witregels)."""
+    return sum(len("\n\n".join(t["text"] for t in turns))
+               for ch in ep["chapters"] for turns in chunk_turns(ch["turns"]))
+
+
+def eleven_credit() -> tuple[int | None, str]:
+    """Tekens die deze maand nog over zijn bij ElevenLabs (character_limit - character_count).
+    Opvragen kost niets. Geeft (None, reden) als het niet op te vragen is."""
+    key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
+    if not key:
+        return None, "het secret ELEVENLABS_API_KEY ontbreekt"
+    import requests
+    why = ""
+    for attempt in range(3):
+        try:
+            r = requests.get(f"{API_BASE}/user/subscription",
+                             headers={"xi-api-key": key}, timeout=30)
+        except requests.RequestException as exc:
+            why = f"geen verbinding ({exc.__class__.__name__})"
+        else:
+            if r.status_code == 200:
+                try:
+                    data = r.json()
+                    return int(data["character_limit"]) - int(data["character_count"]), ""
+                except (ValueError, KeyError, TypeError):
+                    return None, "onverwacht antwoord van ElevenLabs"
+            why = f"HTTP {r.status_code}"
+            if r.status_code not in (429, 500, 502, 503, 504):
+                print(f"  ! ElevenLabs: {why}: {r.text[:200]}", file=sys.stderr)
+                break
+        time.sleep(5 * (attempt + 1))
+    return None, why
+
+
+def credit_notice(ep: dict, el: dict) -> str:
+    """Controleert of het tegoed genoeg is voor deze aflevering plus de reserve. Geeft "" als
+    ElevenLabs gebruikt kan worden, anders de tekst van de melding (dan wordt het Piper)."""
+    chars, margin = eleven_chars(ep), el["credit_margin"]
+    left, why = (DRY_CREDIT, "") if DRY_CREDIT is not None else eleven_credit()
+    if left is None and DRY_RUN:
+        print(f"  {ep['id']}: tegoed niet opgevraagd ({why}); hieronder wat er bij voldoende "
+              "tegoed gebeurt")
+        return ""
+    if left is None:
+        return f"ElevenLabs-tegoed niet op te vragen ({why}), aflevering met Piper ingesproken"
+    if left < chars + margin:
+        return (f"ElevenLabs-tegoed bijna op, aflevering met Piper ingesproken (nog {dots(left)} "
+                f"tekens, nodig {dots(chars)} plus {dots(margin)} reserve)")
+    print(f"  {ep['id']}: ElevenLabs-tegoed nog {dots(left)} tekens, nodig {dots(chars)} plus "
+          f"{dots(margin)} reserve: genoeg")
+    return ""
 
 
 def check_elevenlabs(el: dict) -> None:
@@ -464,6 +551,13 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
 
     engine = "fake" if fake else engine_of(cfg)
     chapter_pause, settings, el, voice, model = CHAPTER_PAUSE, {}, {}, "", "fake"
+    notice, tone_only = "", fake
+    if engine == "elevenlabs":
+        # Veiligheid: te weinig tegoed (of niet op te vragen) betekent Piper, met een melding.
+        notice = credit_notice(ep, eleven_settings(cfg))
+        if notice:
+            engine = "piper"
+            tone_only = DRY_RUN     # droog: Piper niet echt laten draaien
     if engine == "piper":
         settings = piper_settings(cfg)
         chapter_pause = settings["thema_pauze"]
@@ -485,10 +579,10 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
         for i, ch in enumerate(ep["chapters"]):
             if i:
                 parts.append(gap); t += gap_len
-            if engine == "piper":
+            if engine == "piper" and not tone_only:
                 p = render_chapter_piper(ch, i, work, settings, voices_dir)
             else:
-                p = render_chapter(ch, i, work, el, fake)
+                p = render_chapter(ch, i, work, el, tone_only)
             starts.append(round(t, 2)); parts.append(p)
             d = duration_of(p); t += d
             print(f"  - {ch['title']}: {d:.1f} s")
@@ -496,6 +590,8 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
     if DRY_RUN:
         sent = _dry_log[dry_from:]
         print(f"  = {ep['id']}: {len(sent)} verzoeken, samen {sum(sent)} tekens (niets verstuurd)")
+        if notice:
+            print("  (droog: Piper is niet gedraaid; de audio is hier alleen een toon)")
 
     meta = {"hash": ep["hash"], "duration": round(duration_of(mp3), 2),
             "bytes": mp3.stat().st_size,
@@ -503,7 +599,13 @@ def render_episode(ep: dict, audio_dir: Path, cfg: dict, fake: bool,
             "peaks": waveform_peaks(mp3), "model": "fake" if fake else model,
             "engine": engine, "voice": voice,
             "rendered": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
-    meta_path.write_text(json.dumps(meta), encoding="utf-8")
+    if notice:
+        meta["note"] = notice.split(",")[0]
+    meta_path.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    if notice:   # met Piper ingesproken in plaats van ElevenLabs: laat het weten
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            print(f"::warning::{ep['id']}: {notice}")
+        notify(cfg["title"], notice, send=not DRY_RUN)
     return meta, True
 
 
@@ -555,7 +657,7 @@ def rss(cfg: dict, items: list[dict]) -> str:
 
 
 def main() -> int:
-    global DRY_RUN
+    global DRY_RUN, DRY_CREDIT
     ap = argparse.ArgumentParser()
     ap.add_argument("--episodes", default=str(ROOT / "episodes"))
     ap.add_argument("--shownotes", default=str(ROOT / "shownotes"))
@@ -567,10 +669,14 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true",
                     help="ElevenLabs: toon elk verzoek (stem, model, instellingen) zonder het te "
                          "versturen; kost geen tegoed en schrijft niets naar --store")
+    ap.add_argument("--credit", type=int, metavar="N",
+                    help="bij --dry-run: doe alsof er bij ElevenLabs nog N tekens tegoed zijn")
     ap.add_argument("--force", default="", metavar="ID",
                     help="spreek deze aflevering(en) opnieuw in, ook als het script niet is "
                          "gewijzigd (bijv. 2026-11-29; meerdere met een komma)")
     args = ap.parse_args()
+    if args.credit is not None and not args.dry_run:
+        ap.error("--credit werkt alleen samen met --dry-run")
 
     # Namen met accenten mogen nooit stuklopen op een console die geen UTF-8 is (Windows).
     for stream in (sys.stdout, sys.stderr):
@@ -586,6 +692,8 @@ def main() -> int:
         return 1
     if args.show_engine:
         print(f"engine={engine}")
+        # Piper is de gekozen stem of de reserve bij te weinig ElevenLabs-tegoed: altijd nodig.
+        print(f"piper_voice={piper_settings(cfg)['stemmen']['A']}")
         if engine == "piper":
             print(f"voice={piper_settings(cfg)['stemmen']['A']}")
         else:
@@ -608,15 +716,25 @@ def main() -> int:
         if engine != "elevenlabs":
             print(f'--dry-run toont ElevenLabs-verzoeken; "engine" is nu "{engine}".')
             return 0
-        DRY_RUN = True
+        DRY_RUN, DRY_CREDIT = True, args.credit
         dry_store = tempfile.TemporaryDirectory()
         args.store = dry_store.name      # nooit de echte opslag: de audio is hier alleen een toon
         print("DROOG: er gaat niets naar ElevenLabs; hieronder staat wat er verstuurd zou worden.")
     elif not args.fake_tts and engine == "elevenlabs":
         if not os.environ.get("ELEVENLABS_API_KEY", "").strip():
-            annotate("Secret ELEVENLABS_API_KEY ontbreekt (Settings > Secrets and variables > Actions)")
-            return 1
-        check_elevenlabs(el)
+            # Geen sleutel: een nieuwe aflevering gaat dan naar Piper, met een melding.
+            warn("Secret ELEVENLABS_API_KEY ontbreekt (Settings > Secrets and variables > Actions); "
+                 "een nieuwe aflevering wordt met Piper ingesproken")
+        else:
+            check_elevenlabs(el)
+            # Elke echte run zet het tegoed in het logboek (opvragen kost niets), zodat een sleutel
+            # die het tegoed niet mag lezen opvalt vóór de volgende aflevering.
+            left, why = eleven_credit()
+            if left is None:
+                warn(f"ElevenLabs-tegoed niet op te vragen ({why}); een nieuwe aflevering wordt "
+                     "dan met Piper ingesproken")
+            else:
+                print(f"ElevenLabs-tegoed: nog {dots(left)} tekens deze maand")
 
     store = Path(args.store)
     audio_dir = store / "audio"
