@@ -99,7 +99,11 @@ Alle tekst wordt als UTF-8 gelezen en geschreven (`PYTHONUTF8` in `publish.yml`,
   `"voice_settings": {"stability": 0.5, "similarity_boost": 0.9}`. Niets verstuurd, niets bewaard.
 - Zonder sleutel stopt het script met "Secret ELEVENLABS_API_KEY ontbreekt". `--force` met nep-audio
   spreekt alleen de genoemde aflevering opnieuw in. Met `"engine": "piper"` werkt de keuze als voorheen.
-- Nog niet in het echt gezien: een run op GitHub met de sleutel, en hoe de stem klinkt.
+- Op GitHub, na het toevoegen van het secret: de run na de push (46876190766) vindt de stem ("stem A
+  gevonden: Wim") en spreekt niets opnieuw in. De run met "opnieuw" = `2026-11-29` (46876368756) spreekt
+  29-11 in met de stem "Wim": negen hoofdstukken, 11:30, alle verzoeken via `text-to-speech` (geen
+  terugval, geen waarschuwingen), melding via ntfy verstuurd. 15-11 blijft de Piper-opname.
+- Nog niet beoordeeld: hoe de stem klinkt (dat kan alleen op gehoor).
 
 ### Getest op 01-12-2026
 
