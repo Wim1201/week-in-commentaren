@@ -115,8 +115,10 @@ Alles op de pc, zonder tegoed te gebruiken; er is niets opnieuw ingesproken en n
   ElevenLabs. De eerstvolgende push spreekt dus niets opnieuw in.
 - `--show-engine` geeft nu ook `piper_voice=nl_BE-nathalie-medium`; daarmee zet `publish.yml` de Piper-stem
   altijd klaar.
-- Nog niet in het echt gezien: of de sleutel in het secret het tegoed mag opvragen (blijkt bij de eerste
-  nieuwe aflevering, zondag 6 december 2026) en de melding bij een echte terugval.
+- Op GitHub, na de push (run 46886515541): geslaagd, Piper-stem klaargezet, stem "Wim" gevonden,
+  "ElevenLabs-tegoed: nog 77.117 tekens deze maand", beide afleveringen "al ingesproken". De sleutel in het
+  secret kan het tegoed dus opvragen.
+- Nog niet in het echt gezien: de melding bij een echte terugval.
 
 ### Getest op 02-12-2026 (overstap naar de stem "Wim")
 
